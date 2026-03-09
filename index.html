@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>The Holomovement</title>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;1,400&family=Cinzel:wght@300;400&display=swap" rel="stylesheet"/>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { width:100%; height:100%; overflow:hidden; background:#000; }
+canvas { position:fixed; inset:0; }
+
+/* ── text layer ── */
+#overlay {
+  position:fixed; inset:0; pointer-events:none;
+  display:flex; flex-direction:column;
+  justify-content:flex-end; align-items:center;
+  padding-bottom: 72px;
+}
+#text-block {
+  text-align:center; opacity:0;
+  transition: opacity 1.6s ease;
+  max-width: 560px; padding: 0 32px;
+}
+#scene-title {
+  font-family:'EB Garamond', serif;
+  font-size: clamp(24px, 3.8vw, 46px);
+  color: rgba(255,255,255,.92);
+  letter-spacing:.03em; line-height:1.1;
+  margin-bottom: 10px;
+}
+#scene-line {
+  font-family:'EB Garamond', serif;
+  font-style: italic;
+  font-size: clamp(13px, 1.5vw, 17px);
+  color: rgba(255,255,255,.4);
+  line-height: 1.7;
+}
+
+/* ── dot nav ── */
+#dots {
+  position:fixed; bottom:22px; left:50%;
+  transform:translateX(-50%);
+  display:flex; gap:10px; pointer-events:all;
+}
+.dot {
+  width:5px; height:5px; border-radius:50%;
+  background:rgba(255,255,255,.18);
+  cursor:pointer; transition: all .5s;
+}
+.dot.active { background:rgba(255,255,255,.75); transform:scale(1.5); }
+
+/* ── arrows ── */
+.arrow {
+  position:fixed; top:50%; transform:translateY(-50%);
+  background:none; border:none; color:rgba(255,255,255,.15);
+  font-size:22px; cursor:pointer; pointer-events:all;
+  padding:20px; transition:color .3s; z-index:10;
+  font-family: serif;
+}
+.arrow:hover { color:rgba(255,255,255,.5); }
+#arr-l { left:8px; }
+#arr-r { right:8px; }
+
+/* ── fullscreen ── */
+#fs {
+  position:fixed; top:28px; right:28px;
+  background:none; border:none; color:rgba(255,255,255,.18);
+  font-family:'Cinzel',serif; font-size:9px; letter-spacing:.2em;
+  cursor:pointer; pointer-events:all; transition:color .3s;
+}
+#fs:hover { color:rgba(255,255,255,.5); }
+
+/* veil */
+#veil { position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .8s; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="veil"></div>
+
+<div id="overlay">
+  <div id="text-block">
+    <div id="scene-title"></div>
+    <div id="scene-line"></div>
+  </div>
+</div>
+
+<div id="dots"></div>
+<button class="arrow" id="arr-l">&#8592;</button>
+<button class="arrow" id="arr-r">&#8594;</button>
+<button id="fs" onclick="toggleFS()">&#9633; fullscreen</button>
+
+<script>
+// ─────────────────────────────────────────────────────────────────────────────
+//  SCENES
+// ─────────────────────────────────────────────────────────────────────────────
+const SCENES = [
+  {
+    label: "The Ground",
+    title: "The Implicate Order",
+    line: "Before anything: an undivided wholeness, silently enfolding all that will ever be.",
+    color: [120, 100, 255],   // deep violet
+    build: buildImplicate,
+    render: renderImplicate,
+  },
+  {
+    label: "Scale I",
+    title: "The Cosmic Web",
+    line: "Gravity writes the first visible sentence, filaments of matter connecting across billions of light years.",
+    color: [100, 140, 255],   // cool blue
+    build: buildCosmic,
+    render: renderCosmic,
+  },
+  {
+    label: "Scale II",
+    title: "The Living Biosphere",
+    line: "Rivers, forests, storms, lightning: the same branching logic of connection running through everything.",
+    color: [60, 210, 140],    // ocean teal
+    build: buildBio,
+    render: renderBio,
+  },
+  {
+    label: "Scale III",
+    title: "Neurons & Roots",
+    line: "Every living creature reaches toward signal with the same branching logic, brain and root tip indistinguishable.",
+    color: [200, 110, 255],   // violet
+    build: buildNeural,
+    render: renderNeural,
+  },
+  {
+    label: "Scale IV",
+    title: "Mycelial Networks",
+    line: "No center, no hierarchy, a distributed intelligence routing nutrients and memory through living threads.",
+    color: [255, 170, 50],    // amber
+    build: buildMycelium,
+    render: renderMycelium,
+  },
+  {
+    label: "Scale V",
+    title: "Atoms & Resonance",
+    line: "At the base of matter, only probability and vibration, nothing solid, everything relation.",
+    color: [255, 230, 100],   // gold
+    build: buildAtoms,
+    render: renderAtoms,
+  },
+  {
+    label: "The Return",
+    title: "Consciousness",
+    line: "The universe folding back on itself, aware of its own pattern, at every scale, all at once.",
+    color: [255, 255, 255],   // white
+    build: buildHolo,
+    render: renderHolo,
+  },
+];
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  CANVAS + STATE
+// ─────────────────────────────────────────────────────────────────────────────
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+let W, H, cx, cy;
+let current = 0;
+let animId  = null;
+let t       = 0;
+let scene   = {};   // current scene's live data
+let transitioning = false;
+
+// Auto-advance
+
+function resize() {
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  cx = W / 2; cy = H / 2;
+  SCENES[current].build();
+}
+window.addEventListener('resize', resize);
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+function rnd(a, b) { return a + Math.random() * (b - a); }
+function rc([r,g,b], a) { return `rgba(${r},${g},${b},${a})`; }
+
+function drawGlowNode(x, y, r, color, alpha=0.9) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r * 3.5);
+  g.addColorStop(0, rc(color, alpha * 0.55));
+  g.addColorStop(1, rc(color, 0));
+  ctx.beginPath(); ctx.arc(x, y, r * 3.5, 0, Math.PI*2);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2);
+  ctx.fillStyle = rc(color, alpha); ctx.fill();
+}
+
+function drawEdge(x1,y1,x2,y2, color, alpha, width=0.8) {
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2);
+  ctx.strokeStyle = rc(color, alpha);
+  ctx.lineWidth = width; ctx.stroke();
+}
+
+function bgFill(color, a=1) {
+  ctx.fillStyle = `rgba(0,0,${Math.floor(color[2]*0.04)},${a})`;
+  ctx.fillRect(0, 0, W, H);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  SCENE 0, IMPLICATE ORDER: slow pulsing nodes suggesting enfolded potential
+// ─────────────────────────────────────────────────────────────────────────────
+function buildImplicate() {
+  scene = { nodes: [] };
+  // Concentric rings of dim nodes, enfolded, not yet manifest
+  const rings = [3, 7, 13, 20, 28];
+  rings.forEach((count, ri) => {
+    const r = (ri + 1) * Math.min(W, H) * 0.082;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + ri * 0.4;
+      scene.nodes.push({
+        x: cx + Math.cos(a) * r,
+        y: cy + Math.sin(a) * r,
+        baseR: rnd(1.5, 4),
+        phase: rnd(0, Math.PI * 2),
+        speed: rnd(0.4, 1.2),
+        ri,
+      });
+    }
+  });
+  scene.nodes.push({ x: cx, y: cy, baseR: 8, phase: 0, speed: 0.5, ri: -1 });
+}
+
+function renderImplicate() {
+  const col = SCENES[0].color;
+  ctx.fillStyle = `rgb(0,0,4)`; ctx.fillRect(0,0,W,H);
+
+  // subtle radial bg
+  const bg = ctx.createRadialGradient(cx,cy,0,cx,cy,Math.min(W,H)*0.55);
+  bg.addColorStop(0, `rgba(30,10,60,0.6)`);
+  bg.addColorStop(1, `rgba(0,0,0,0)`);
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+
+  // edges, all connected to centre
+  scene.nodes.forEach(n => {
+    if(n.ri < 0) return;
+    const alpha = 0.12 + 0.08 * Math.sin(t * 0.4 + n.phase);
+    drawEdge(cx, cy, n.x, n.y, col, alpha, 0.7);
+  });
+  // ring edges
+  const byRing = [[], [], [], [], []];
+  scene.nodes.forEach(n => { if(n.ri >= 0) byRing[n.ri].push(n); });
+  byRing.forEach(ring => {
+    ring.forEach((n, i) => {
+      const m = ring[(i+1) % ring.length];
+      const alpha = 0.14 + 0.08*Math.sin(t*0.3 + n.phase);
+      drawEdge(n.x, n.y, m.x, m.y, col, alpha, 0.7);
+    });
+  });
+
+  // nodes, breathing
+  scene.nodes.forEach(n => {
+    const pulse = 0.3 + 0.7 * Math.abs(Math.sin(t * n.speed * 0.025 + n.phase));
+    const r = n.baseR * (0.8 + 0.4 * pulse);
+    drawGlowNode(n.x, n.y, r, col, n.ri < 0 ? 0.9 : 0.3 + 0.4 * pulse);
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  SCENE 1, COSMIC WEB: stable node web with slow filament pulses
+// ─────────────────────────────────────────────────────────────────────────────
+function buildCosmic() {
+  scene = { nodes: [], edges: [], stars: [], dust: [], armPts: [] };
+
+  // Dense star field background
+  for (let i = 0; i < 500; i++) {
+    scene.stars.push({
+      x: rnd(0,W), y: rnd(0,H),
+      r: rnd(0.15,1.8),
+      phase: rnd(0,Math.PI*2),
+      twinkle: Math.random()<0.45,
+      color: Math.random()<0.15 ? [220,200,255] : Math.random()<0.1 ? [255,220,180] : [210,225,255]
+    });
+  }
+
+  // Nebula clouds
+  for (let i = 0; i < 8; i++) {
+    scene.dust.push({
+      x: cx + rnd(-W*0.4,W*0.4), y: cy + rnd(-H*0.4,H*0.4),
+      r: rnd(60,180), alpha: rnd(0.015,0.055), phase: rnd(0,Math.PI*2),
+      hue: Math.random()<0.5 ? [60,30,160] : [20,60,140]
+    });
+  }
+
+  // Spiral arms: 2 arms, logarithmic spiral
+  const ARMS = 2;
+  const ARM_NODES = 18;
+  const spiralK = 0.28;
+  for (let arm = 0; arm < ARMS; arm++) {
+    const armOffset = (arm / ARMS) * Math.PI * 2;
+    const pts = [];
+    for (let i = 0; i < ARM_NODES; i++) {
+      const theta = (i / ARM_NODES) * Math.PI * 3.5 + armOffset;
+      const r = Math.min(W,H) * 0.04 * Math.exp(spiralK * theta * 0.5);
+      const spread = rnd(-W*0.025, W*0.025);
+      const x = cx + (Math.cos(theta) * r + spread) * Math.min(1, W/H);
+      const y = cy + (Math.sin(theta) * r * 0.55 + spread * 0.5);
+      if (x < 10 || x > W-10 || y < 10 || y > H-10) continue;
+      const nodeIdx = scene.nodes.length;
+      const brightness = 0.5 + 0.5 * (1 - i/ARM_NODES);
+      scene.nodes.push({ x, y, r: rnd(2,8)*brightness+1, phase: rnd(0,Math.PI*2), arm, brightness });
+      pts.push(nodeIdx);
+    }
+    // Connect arm nodes in sequence
+    for (let i = 0; i < pts.length-1; i++) {
+      scene.edges.push({ a:pts[i], b:pts[i+1], pulseOffset:rnd(0,1), pulseSpeed:rnd(0.3,0.7), arm });
+      if (i < pts.length-2 && Math.random()<0.3)
+        scene.edges.push({ a:pts[i], b:pts[i+2], pulseOffset:rnd(0,1), pulseSpeed:rnd(0.2,0.5), arm, skip:true });
+    }
+    scene.armPts.push(pts);
+  }
+
+  // Cross-arm connections near centre
+  if (scene.armPts[0] && scene.armPts[1]) {
+    const a0 = scene.armPts[0].slice(0,5), a1 = scene.armPts[1].slice(0,5);
+    a0.forEach((ai,i) => { if(a1[i]) scene.edges.push({a:ai,b:a1[i],pulseOffset:rnd(0,1),pulseSpeed:rnd(0.2,0.4),cross:true}); });
+  }
+
+  // Galactic core cluster
+  for (let i = 0; i < 12; i++) {
+    const a = rnd(0,Math.PI*2), r = rnd(0, Math.min(W,H)*0.04);
+    scene.nodes.push({ x:cx+Math.cos(a)*r, y:cy+Math.sin(a)*r*0.55, r:rnd(1.5,5), phase:rnd(0,Math.PI*2), core:true });
+  }
+}
+
+function renderCosmic() {
+  const col = SCENES[1].color;
+  ctx.fillStyle=`rgba(0,0,6,0.22)`; ctx.fillRect(0,0,W,H);
+
+  // Nebula dust
+  scene.dust.forEach(d => {
+    const a = d.alpha*(0.6+0.4*Math.sin(t*0.006+d.phase));
+    const g=ctx.createRadialGradient(d.x,d.y,0,d.x,d.y,d.r);
+    g.addColorStop(0,`rgba(${d.hue[0]},${d.hue[1]},${d.hue[2]},${a})`);
+    g.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.beginPath(); ctx.arc(d.x,d.y,d.r,0,Math.PI*2); ctx.fillStyle=g; ctx.fill();
+  });
+
+  // Stars
+  scene.stars.forEach(s => {
+    const bright = s.twinkle ? 0.25+0.75*Math.abs(Math.sin(t*0.035+s.phase)) : 0.55;
+    ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2);
+    ctx.fillStyle=`rgba(${s.color[0]},${s.color[1]},${s.color[2]},${bright})`; ctx.fill();
+  });
+
+  // Galactic core glow
+  const coreG=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.min(W,H)*0.12);
+  coreG.addColorStop(0,`rgba(255,240,180,${0.18+0.08*Math.sin(t*0.012)})`);
+  coreG.addColorStop(0.4,'rgba(180,140,255,0.06)');
+  coreG.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=coreG; ctx.fillRect(0,0,W,H);
+
+  // Arm filament edges
+  scene.edges.forEach(e => {
+    const na=scene.nodes[e.a], nb=scene.nodes[e.b];
+    if(!na||!nb) return;
+    const pulse=0.05+0.07*Math.sin(t*0.014*e.pulseSpeed+e.pulseOffset*Math.PI*2);
+    const alpha=e.cross?pulse*0.5:e.skip?pulse*0.4:pulse;
+    const lineCol=e.cross?[180,160,255]:col;
+    drawEdge(na.x,na.y,nb.x,nb.y,lineCol,alpha,e.cross?0.5:0.8);
+    // travelling star
+    const p=((t*0.007*e.pulseSpeed+e.pulseOffset)%1);
+    const px=na.x+(nb.x-na.x)*p, py=na.y+(nb.y-na.y)*p;
+    ctx.beginPath(); ctx.arc(px,py,1.5,0,Math.PI*2);
+    ctx.fillStyle=rc(col,0.7); ctx.fill();
+  });
+
+  // Nodes
+  scene.nodes.forEach(n => {
+    const pulse=0.65+0.35*Math.sin(t*0.018+n.phase);
+    const nodeCol=n.core?[255,240,200]:col;
+    const alpha=n.core?0.8*pulse:(n.brightness||0.7)*pulse;
+    drawGlowNode(n.x,n.y,n.r*pulse,nodeCol,alpha);
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  SCENE 2, BIOSPHERE: flowing sinuous current lines
+// ─────────────────────────────────────────────────────────────────────────────
+function makeLightningPts(x1,y1,x2,y2,depth){
+  if(depth===0) return [{x:x1,y:y1},{x:x2,y:y2}];
+  const mx=(x1+x2)/2, my=(y1+y2)/2;
+  const dx=x2-x1, dy=y2-y1;
+  const len=Math.sqrt(dx*dx+dy*dy)||1;
+  const perp=len*rnd(0.1,0.32)*(Math.random()<0.5?1:-1);
+  const nx=mx-dy/len*perp, ny=my+dx/len*perp;
+  return [...makeLightningPts(x1,y1,nx,ny,depth-1),
+          ...makeLightningPts(nx,ny,x2,y2,depth-1)];
+}
+
+function buildBio() {
+  const R = Math.min(W,H)*0.38;
+  scene = { R, bolts:[], boltTimer:0, rivers:[], trees:[], nodes:[] };
+
+  // River networks (blue), branching across globe surface
+  function addRiver(x,y,angle,len,depth){
+    if(depth===0||len<9) return;
+    const x2=x+Math.cos(angle)*len, y2=y+Math.sin(angle)*len;
+    const d=Math.sqrt((x2-cx)**2+(y2-cy)**2);
+    if(d>R*1.02) return;
+    scene.rivers.push({x1:x,y1:y,x2,y2,depth,phase:rnd(0,Math.PI*2),speed:rnd(0.4,0.8)});
+    const spread=rnd(0.22,0.42);
+    addRiver(x2,y2,angle-spread,len*rnd(0.58,0.74),depth-1);
+    addRiver(x2,y2,angle+spread,len*rnd(0.58,0.74),depth-1);
+    if(Math.random()<0.25) addRiver(x2,y2,angle,len*0.5,depth-2);
+  }
+  // River deltas across the globe surface — denser coverage
+  [
+    [-0.6,1.0],[0,1.0],[0.6,1.0],[-1.0,0.2],[1.0,0.2],[-0.5,-0.8],[0.5,-0.8],
+    [-0.85,0.6],[0.85,0.55],[0.0,0.5],[-0.3,-0.5],[0.35,-0.6],
+    [-0.7,-0.1],[0.7,-0.15],[0.15,0.9],[-0.15,-0.9]
+  ].forEach(([nx,ny])=>{
+    const sx=cx+nx*R*0.82, sy=cy+ny*R*0.82;
+    const angle=Math.atan2(ny,nx)+Math.PI+rnd(-0.35,0.35);
+    addRiver(sx,sy,angle,R*0.20,6);
+  });
+
+  // Tree/root networks (green), branching upward
+  function addTree(x,y,angle,len,depth){
+    if(depth===0||len<7) return;
+    const x2=x+Math.cos(angle)*len, y2=y+Math.sin(angle)*len;
+    const d=Math.sqrt((x2-cx)**2+(y2-cy)**2);
+    if(d>R*1.02) return;
+    scene.trees.push({x1:x,y1:y,x2,y2,depth,phase:rnd(0,Math.PI*2),speed:rnd(0.3,0.7)});
+    const spread=rnd(0.25,0.45);
+    addTree(x2,y2,angle-spread,len*rnd(0.55,0.72),depth-1);
+    addTree(x2,y2,angle+spread,len*rnd(0.55,0.72),depth-1);
+    if(Math.random()<0.3) addTree(x2,y2,angle+rnd(-0.1,0.1),len*0.5,depth-2);
+  }
+  // Tree clusters spread more evenly across globe
+  [
+    [-0.3,0.5],[0.4,0.3],[0.0,-0.5],[-0.6,-0.3],[0.7,-0.5],[0.2,0.8],[-0.5,0.1],
+    [0.55,0.6],[-0.2,-0.2],[0.3,-0.15],[-0.75,0.4],[0.0,0.2],
+    [-0.4,-0.65],[0.6,0.0],[0.15,-0.75],[-0.1,0.65]
+  ].forEach(([nx,ny])=>{
+    const sx=cx+nx*R*0.72, sy=cy+ny*R*0.72;
+    const angle=-Math.PI/2+rnd(-0.5,0.5);
+    addTree(sx,sy,angle,R*0.13,5);
+  });
+
+  // Seed lightning bolts
+  for(let i=0;i<4;i++) scene.bolts.push(makeBioLightning(cx,cy,R));
+}
+
+function makeBioLightning(cx,cy,R){
+  const a1=rnd(0,Math.PI*2), r1=rnd(0.3,0.9)*R;
+  const a2=a1+rnd(0.5,1.8), r2=rnd(0.3,0.9)*R;
+  const x1=cx+Math.cos(a1)*r1, y1=cy+Math.sin(a1)*r1;
+  const x2=cx+Math.cos(a2)*r2, y2=cy+Math.sin(a2)*r2;
+  return { pts:makeLightningPts(x1,y1,x2,y2,5), alpha:rnd(0.45,0.9),
+           life:rnd(25,55), age:0 };  // slower life cycle
+}
+
+function renderBio() {
+  const R = scene.R;
+  ctx.fillStyle=`rgba(0,3,10,0.25)`; ctx.fillRect(0,0,W,H);
+
+  // Earth sphere
+  const earthG=ctx.createRadialGradient(cx-R*0.25,cy-R*0.2,R*0.05, cx,cy,R);
+  earthG.addColorStop(0,'rgba(30,80,160,0.85)');
+  earthG.addColorStop(0.45,'rgba(18,55,120,0.75)');
+  earthG.addColorStop(0.75,'rgba(10,35,80,0.65)');
+  earthG.addColorStop(1,'rgba(0,10,30,0)');
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2);
+  ctx.fillStyle=earthG; ctx.fill();
+
+  // Atmosphere glow
+  const atmG=ctx.createRadialGradient(cx,cy,R*0.88,cx,cy,R*1.12);
+  atmG.addColorStop(0,'rgba(40,120,255,0.12)');
+  atmG.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.beginPath(); ctx.arc(cx,cy,R*1.12,0,Math.PI*2);
+  ctx.fillStyle=atmG; ctx.fill();
+
+  // Clip all overlays to globe
+  ctx.beginPath(); ctx.arc(cx,cy,R*0.99,0,Math.PI*2); ctx.clip();
+
+  // Rivers (blue)
+  const blueCol=[80,160,255];
+  scene.rivers.forEach(r=>{
+    const alpha=(0.15+0.18*Math.abs(Math.sin(t*0.012*r.speed+r.phase)))*(r.depth/5);
+    drawEdge(r.x1,r.y1,r.x2,r.y2,blueCol,alpha,r.depth*0.35+0.3);
+    const p=((t*0.01*r.speed+r.phase)%1);
+    ctx.beginPath(); ctx.arc(r.x1+(r.x2-r.x1)*p,r.y1+(r.y2-r.y1)*p,1.4,0,Math.PI*2);
+    ctx.fillStyle=rc(blueCol,0.65); ctx.fill();
+  });
+  // River nodes at branch points
+  scene.rivers.filter(r=>r.depth>=4).forEach(r=>{
+    drawGlowNode(r.x2,r.y2,2.5,blueCol,0.4);
+  });
+
+  // Trees (green)
+  const greenCol=[60,210,100];
+  scene.trees.forEach(r=>{
+    const alpha=(0.18+0.16*Math.abs(Math.sin(t*0.014*r.speed+r.phase)))*(r.depth/4);
+    drawEdge(r.x1,r.y1,r.x2,r.y2,greenCol,alpha,r.depth*0.4+0.25);
+    const p=((t*0.009*r.speed+r.phase)%1);
+    ctx.beginPath(); ctx.arc(r.x1+(r.x2-r.x1)*p,r.y1+(r.y2-r.y1)*p,1.2,0,Math.PI*2);
+    ctx.fillStyle=rc(greenCol,0.6); ctx.fill();
+  });
+  // Tree nodes
+  scene.trees.filter(r=>r.depth>=3).forEach(r=>{
+    drawGlowNode(r.x2,r.y2,2.2,greenCol,0.4);
+  });
+
+  // Lightning (atmosphere white/cyan) -- slower
+  scene.boltTimer++;
+  if(scene.boltTimer>35){
+    scene.boltTimer=0;
+    if(Math.random()<0.35) scene.bolts.push(makeBioLightning(cx,cy,R));
+    scene.bolts=scene.bolts.filter(b=>b.age<b.life);
+  }
+  scene.bolts.forEach(b=>{
+    b.age+=0.18;  // much slower fade
+    const fade=1-b.age/b.life;
+    ctx.beginPath(); ctx.moveTo(b.pts[0].x,b.pts[0].y);
+    b.pts.forEach(p=>ctx.lineTo(p.x,p.y));
+    ctx.strokeStyle=`rgba(180,230,255,${b.alpha*fade*0.7})`;
+    ctx.lineWidth=1.1; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(b.pts[0].x,b.pts[0].y);
+    b.pts.forEach(p=>ctx.lineTo(p.x,p.y));
+    ctx.strokeStyle=`rgba(240,252,255,${b.alpha*fade*0.35})`;
+    ctx.lineWidth=0.35; ctx.stroke();
+  });
+
+  ctx.restore();
+
+  // Outer sphere rim
+  ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2);
+  ctx.strokeStyle='rgba(60,120,255,0.18)'; ctx.lineWidth=1.5; ctx.stroke();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  SCENE 3, NEURAL: two static branching trees facing each other
+// ─────────────────────────────────────────────────────────────────────────────
+function buildNeural() {
+  scene = { edges: [], nodes: [] };
+  const col = SCENES[3].color;
+
+  let currentSide = 'brain';
+  function branch(x, y, angle, len, depth) {
+    if (depth === 0 || len < 6) return;
+    const x2 = x + Math.cos(angle) * len;
+    const y2 = y + Math.sin(angle) * len;
+    const idx = scene.nodes.length;
+    scene.nodes.push({ x:x2, y:y2, r: depth*1.5+0.5, phase: rnd(0,Math.PI*2), side: currentSide });
+    scene.edges.push({ x1:x, y1:y, x2, y2, depth, phase: rnd(0,Math.PI*2), side: currentSide });
+    const spread = 0.32 + Math.random() * 0.2;
+    branch(x2, y2, angle - spread, len * rnd(0.6, 0.76), depth-1);
+    branch(x2, y2, angle + spread, len * rnd(0.6, 0.76), depth-1);
+    if (depth > 2 && Math.random() < 0.3)
+      branch(x2, y2, angle + rnd(-0.1,0.1), len * 0.55, depth-2);
+  }
+
+  // Neuron, top, grows down
+  currentSide = 'brain';
+  scene.nodes.push({ x: cx - W*0.07, y: H*0.1, r:8, phase:0, side:'brain' });
+  branch(cx - W*0.07, H*0.1,  Math.PI/2,  H*0.14, 7);
+  // Root, bottom, grows up
+  currentSide = 'root';
+  scene.nodes.push({ x: cx + W*0.07, y: H*0.9, r:8, phase:0, side:'root' });
+  branch(cx + W*0.07, H*0.9, -Math.PI/2, H*0.14, 7);
+}
+
+function renderNeural() {
+  const neuronCol = [180, 110, 255];  // purple-blue
+  const rootCol   = [ 60, 200, 100];  // green
+  ctx.fillStyle=`rgba(3,1,8,0.25)`; ctx.fillRect(0,0,W,H);
+
+  // Faint centre divider
+  ctx.save(); ctx.setLineDash([3,8]);
+  ctx.strokeStyle=`rgba(255,255,255,0.05)`; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(0,H/2); ctx.lineTo(W,H/2); ctx.stroke();
+  ctx.setLineDash([]); ctx.restore();
+
+  // Labels, top corners, small, away from text block at bottom
+  ctx.font='9px Cinzel,serif'; ctx.textAlign='left';
+  ctx.fillStyle=`rgba(${neuronCol},0.35)`; ctx.fillText('NEURON', 20, 24);
+  ctx.fillStyle=`rgba(${rootCol},0.35)`;   ctx.fillText('ROOT TIP', 20, H-14);
+
+  scene.edges.forEach(e => {
+    const col = e.side === 'brain' ? neuronCol : rootCol;
+    const alpha = 0.15 + 0.2 * Math.abs(Math.sin(t*0.02 + e.phase));
+    drawEdge(e.x1,e.y1,e.x2,e.y2, col, alpha * (e.depth/7), 0.9);
+    const p = ((t * 0.015 + e.phase) % 1);
+    ctx.beginPath(); ctx.arc(e.x1+(e.x2-e.x1)*p, e.y1+(e.y2-e.y1)*p, 1.2, 0, Math.PI*2);
+    ctx.fillStyle = rc(col, 0.55); ctx.fill();
+  });
+
+  scene.nodes.forEach(n => {
+    const col = n.side === 'brain' ? neuronCol : rootCol;
+    const p = 0.5 + 0.5*Math.sin(t*0.025+n.phase);
+    drawGlowNode(n.x, n.y, n.r*(0.8+0.4*p), col, 0.5+0.4*p);
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  SCENE 4, MYCELIUM: static pre-built web + slow pulse
+// ─────────────────────────────────────────────────────────────────────────────
+function buildMycelium() {
+  scene = { nodes: [], edges: [] };
+  // Hub nodes
+  const hubs = [];
+  for (let i = 0; i < 7; i++) {
+    const a = (i/7)*Math.PI*2;
+    const r = rnd(0.1, 0.3) * Math.min(W,H);
+    hubs.push(scene.nodes.length);
+    scene.nodes.push({ x: cx+Math.cos(a)*r+rnd(-W*0.05,W*0.05), y: cy+Math.sin(a)*r+rnd(-H*0.05,H*0.05), r: rnd(5,10), hub:true, phase:rnd(0,Math.PI*2) });
+  }
+  // Thread nodes radiating from hubs
+  hubs.forEach(hi => {
+    const hub = scene.nodes[hi];
+    const rays = Math.floor(rnd(5, 10));
+    for (let ri = 0; ri < rays; ri++) {
+      let x = hub.x, y = hub.y;
+      let angle = (ri/rays)*Math.PI*2 + rnd(-0.3,0.3);
+      let prev = hi;
+      const steps = Math.floor(rnd(4, 9));
+      for (let s = 0; s < steps; s++) {
+        angle += rnd(-0.35, 0.35);
+        const len = rnd(W*0.025, W*0.065);
+        x += Math.cos(angle)*len; y += Math.sin(angle)*len;
+        if (x<5||x>W-5||y<5||y>H-5) break;
+        const idx = scene.nodes.length;
+        scene.nodes.push({ x, y, r: rnd(1,3), phase: rnd(0,Math.PI*2) });
+        scene.edges.push({ a:prev, b:idx, phase: rnd(0,Math.PI*2), speed: rnd(0.4,1) });
+        prev = idx;
+      }
+    }
+  });
+  // Connect hubs
+  for (let i=0;i<hubs.length;i++) for(let j=i+1;j<hubs.length;j++) {
+    if (Math.random()<0.5) scene.edges.push({ a:hubs[i], b:hubs[j], phase:rnd(0,Math.PI*2), speed:rnd(0.3,0.7), hub:true });
+  }
+}
+
+function renderMycelium() {
+  const col = SCENES[4].color;
+  ctx.fillStyle=`rgba(6,2,0,0.25)`; ctx.fillRect(0,0,W,H);
+
+  scene.edges.forEach(e => {
+    const na = scene.nodes[e.a], nb = scene.nodes[e.b];
+    const alpha = e.hub
+      ? 0.2 + 0.15*Math.sin(t*0.018*e.speed+e.phase)
+      : 0.12 + 0.1*Math.sin(t*0.02*e.speed+e.phase);
+    drawEdge(na.x,na.y,nb.x,nb.y, col, alpha, e.hub?1.2:0.7);
+    // pulse
+    const p = ((t*0.01*e.speed+e.phase)%1);
+    ctx.beginPath(); ctx.arc(na.x+(nb.x-na.x)*p, na.y+(nb.y-na.y)*p, 1.5,0,Math.PI*2);
+    ctx.fillStyle=rc(col,0.65); ctx.fill();
+  });
+
+  scene.nodes.forEach(n => {
+    const p = 0.5+0.5*Math.sin(t*0.022+n.phase);
+    drawGlowNode(n.x,n.y, n.r*(0.85+0.35*p), col, n.hub ? 0.7+0.3*p : 0.3+0.3*p);
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  SCENE 5, ATOMS: orbital rings + interference field
+// ─────────────────────────────────────────────────────────────────────────────
+function buildAtoms() {
+  scene = { atoms: [] };
+  const positions = [
+    [cx, cy],
+    [cx - W*0.2, cy - H*0.15],
+    [cx + W*0.2, cy - H*0.15],
+    [cx - W*0.18, cy + H*0.17],
+    [cx + W*0.18, cy + H*0.17],
+  ];
+  positions.forEach(([ax, ay], ai) => {
+    const orbits = [];
+    const numOrbits = 2 + (ai===0 ? 1 : 0);
+    for (let o = 0; o < numOrbits; o++) {
+      const rOrbit = (o+1) * Math.min(W,H) * (ai===0 ? 0.1 : 0.065);
+      const electrons = [];
+      const ne = o + 1;
+      for (let e = 0; e < ne; e++) {
+        electrons.push({ phase: (e/ne)*Math.PI*2, speed: (0.6+Math.random()*0.6)*(o%2?1:-1) });
+      }
+      orbits.push({ r: rOrbit, electrons, tilt: rnd(-0.5,0.5) });
+    }
+    scene.atoms.push({ x:ax, y:ay, orbits, phase: rnd(0,Math.PI*2), r: ai===0?10:6 });
+  });
+}
+
+function renderAtoms() {
+  const col = SCENES[5].color;
+  ctx.fillStyle=`rgba(1,0,8,0.3)`; ctx.fillRect(0,0,W,H);
+
+  // Entanglement lines between atoms
+  for (let i=0;i<scene.atoms.length;i++) {
+    for (let j=i+1;j<scene.atoms.length;j++) {
+      const a=scene.atoms[i], b=scene.atoms[j];
+      const alpha=0.04+0.03*Math.sin(t*0.02+i+j);
+      const mx=(a.x+b.x)/2+Math.sin(t*0.015+i)*40;
+      const my=(a.y+b.y)/2+Math.cos(t*0.015+j)*40;
+      ctx.beginPath(); ctx.moveTo(a.x,a.y);
+      ctx.quadraticCurveTo(mx,my,b.x,b.y);
+      ctx.setLineDash([3,7]);
+      ctx.strokeStyle=rc(col,alpha); ctx.lineWidth=0.7; ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  scene.atoms.forEach(atom => {
+    // Nucleus
+    drawGlowNode(atom.x, atom.y, atom.r, col, 0.85+0.15*Math.sin(t*0.03+atom.phase));
+    // Orbits
+    atom.orbits.forEach(orbit => {
+      // Faint orbital path
+      ctx.beginPath();
+      ctx.ellipse(atom.x, atom.y, orbit.r, orbit.r*0.4, orbit.tilt, 0, Math.PI*2);
+      ctx.strokeStyle=rc(col,0.07); ctx.lineWidth=0.6; ctx.stroke();
+      // Electrons
+      orbit.electrons.forEach(e => {
+        e.phase += e.speed * 0.012;
+        const ex = atom.x + Math.cos(e.phase) * orbit.r;
+        const ey = atom.y + Math.sin(e.phase) * orbit.r * 0.4 * Math.cos(orbit.tilt)
+                          + Math.cos(e.phase) * orbit.r * Math.sin(orbit.tilt) * 0.2;
+        drawGlowNode(ex, ey, 2.5, col, 0.75);
+        // Probability cloud dot trail
+        for (let d=1;d<=3;d++){
+          const ta = e.phase - d*0.2*Math.sign(e.speed);
+          const tx = atom.x + Math.cos(ta)*orbit.r;
+          const ty = atom.y + Math.sin(ta)*orbit.r*0.4*Math.cos(orbit.tilt)
+                             + Math.cos(ta)*orbit.r*Math.sin(orbit.tilt)*0.2;
+          ctx.beginPath(); ctx.arc(tx,ty,1,0,Math.PI*2);
+          ctx.fillStyle=rc(col,0.25/d); ctx.fill();
+        }
+      });
+    });
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  SCENE 6, HOLOMOVEMENT / CONSCIOUSNESS: all colors, all rings, one centre
+// ─────────────────────────────────────────────────────────────────────────────
+function buildHolo() {
+  scene = { rings: [] };
+  const configs = [
+    { color:[120,100,255], n:20, r:()=>Math.min(W,H)*rnd(0.40,0.46), spd: 0.0005 },
+    { color:[100,140,255], n:26, r:()=>Math.min(W,H)*rnd(0.32,0.37), spd:-0.0008 },
+    { color:[ 60,210,140], n:32, r:()=>Math.min(W,H)*rnd(0.24,0.29), spd: 0.0011 },
+    { color:[200,110,255], n:38, r:()=>Math.min(W,H)*rnd(0.17,0.21), spd:-0.0015 },
+    { color:[255,170, 50], n:44, r:()=>Math.min(W,H)*rnd(0.11,0.14), spd: 0.0019 },
+    { color:[255,230,100], n:24, r:()=>Math.min(W,H)*rnd(0.05,0.08), spd:-0.0025 },
+  ];
+  configs.forEach((cfg, ri) => {
+    const pts = [];
+    for (let i=0;i<cfg.n;i++) {
+      const baseA = (i/cfg.n)*Math.PI*2;
+      const r = cfg.r();
+      pts.push({ angle:baseA, r, spd: cfg.spd*(0.7+Math.random()*0.6), phase:rnd(0,Math.PI*2), baseR:rnd(1.5,3.5) });
+    }
+    scene.rings.push({ ...cfg, pts });
+  });
+  scene.holoT = 0;
+}
+
+function renderHolo() {
+  scene.holoT += 0.008;
+  const ht = scene.holoT;
+
+  ctx.fillStyle=`rgba(0,0,0,0.18)`; ctx.fillRect(0,0,W,H);
+  const bg=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.min(W,H)*0.6);
+  bg.addColorStop(0,'rgba(12,4,28,0.5)'); bg.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+
+  // Cross-ring filaments
+  scene.rings.forEach((ring, ri) => {
+    if (ri===0) return;
+    const inner = scene.rings[ri-1];
+    ring.pts.forEach((p, i) => {
+      if (i%5!==0) return;
+      const ip = inner.pts[Math.floor(i*inner.pts.length/ring.pts.length)%inner.pts.length];
+      const px = cx+Math.cos(p.angle)*p.r*(1+0.03*Math.sin(ht+p.phase));
+      const py = cy+Math.sin(p.angle)*p.r*(1+0.03*Math.sin(ht+p.phase));
+      const ipx=cx+Math.cos(ip.angle)*ip.r*(1+0.03*Math.sin(ht+ip.phase));
+      const ipy=cy+Math.sin(ip.angle)*ip.r*(1+0.03*Math.sin(ht+ip.phase));
+      drawEdge(px,py,ipx,ipy, ring.color, 0.06, 0.5);
+    });
+  });
+
+  // Draw each ring
+  scene.rings.forEach(ring => {
+    for (let i=0;i<ring.pts.length;i++) {
+      const p = ring.pts[i], q = ring.pts[(i+1)%ring.pts.length];
+      p.angle += p.spd;
+      const px=cx+Math.cos(p.angle)*p.r*(1+0.04*Math.sin(ht*1.1+p.phase));
+      const py=cy+Math.sin(p.angle)*p.r*(1+0.04*Math.sin(ht*1.1+p.phase));
+      const qx=cx+Math.cos(q.angle)*q.r*(1+0.04*Math.sin(ht*1.1+q.phase));
+      const qy=cy+Math.sin(q.angle)*q.r*(1+0.04*Math.sin(ht*1.1+q.phase));
+      drawEdge(px,py,qx,qy, ring.color, 0.25, 1.0);
+      // pulse
+      const pp=((ht*0.25+i*0.06)%1);
+      const tx=px+(qx-px)*pp, ty=py+(qy-py)*pp;
+      ctx.beginPath(); ctx.arc(tx,ty,1.8,0,Math.PI*2);
+      ctx.fillStyle=rc(ring.color,0.8); ctx.fill();
+      // node
+      const bright=0.45+0.45*Math.sin(ht*1.5+p.phase);
+      drawGlowNode(px,py, p.baseR, ring.color, bright);
+    }
+  });
+
+  // Central node, all colors converge
+  const pulse = 12+6*Math.sin(ht*0.6);
+  const cg=ctx.createRadialGradient(cx,cy,0,cx,cy,pulse*6);
+  cg.addColorStop(0,`rgba(255,255,255,${0.6+0.3*Math.sin(ht*0.4)})`);
+  cg.addColorStop(0.4,'rgba(200,180,255,0.15)');
+  cg.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=cg; ctx.beginPath(); ctx.arc(cx,cy,pulse*6,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx,cy,pulse,0,Math.PI*2);
+  ctx.fillStyle=`rgba(255,255,255,0.95)`; ctx.fill();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  LOOP
+// ─────────────────────────────────────────────────────────────────────────────
+function loop() {
+  animId = requestAnimationFrame(loop);
+  t++;
+  SCENES[current].render();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  NAVIGATION
+// ─────────────────────────────────────────────────────────────────────────────
+const textBlock = document.getElementById('text-block');
+const titleEl   = document.getElementById('scene-title');
+const lineEl    = document.getElementById('scene-line');
+const veil      = document.getElementById('veil');
+const dotsEl    = document.getElementById('dots');
+
+// Build dots
+SCENES.forEach((_,i) => {
+  const d = document.createElement('div');
+  d.className = 'dot' + (i===0?' active':'');
+  d.onclick = () => goTo(i);
+  dotsEl.appendChild(d);
+});
+
+function updateUI(idx) {
+  const s = SCENES[idx];
+  textBlock.style.opacity = '0';
+  setTimeout(() => {
+    titleEl.textContent = s.title;
+    lineEl.textContent  = s.line;
+    // Tint title to scene color
+    titleEl.style.color = `rgba(${s.color[0]},${s.color[1]},${s.color[2]},0.92)`;
+    textBlock.style.opacity = '1';
+  }, 600);
+  document.querySelectorAll('.dot').forEach((d,i) => d.classList.toggle('active', i===idx));
+  document.getElementById('arr-l').style.opacity = idx===0 ? '0.08' : '0.5';
+  document.getElementById('arr-r').style.opacity = idx===SCENES.length-1 ? '0.08' : '0.5';
+}
+
+
+
+function goTo(idx) {
+  if (transitioning || idx < 0 || idx >= SCENES.length) return;
+  transitioning = true;
+  veil.style.opacity = '1';
+  setTimeout(() => {
+    cancelAnimationFrame(animId);
+    current = idx;
+    t = 0;
+    SCENES[idx].build();
+    updateUI(idx);
+    loop();
+    setTimeout(() => {
+      veil.style.opacity = '0';
+      setTimeout(() => { transitioning = false; }, 900);
+    }, 120);
+  }, 750);
+}
+
+document.getElementById('arr-l').onclick = () => goTo(current - 1);
+document.getElementById('arr-r').onclick = () => goTo(current + 1);
+canvas.addEventListener('click', () => goTo(current + 1));
+
+window.addEventListener('keydown', e => {
+  if (e.key==='ArrowRight'||e.key===' ') goTo(current+1);
+  if (e.key==='ArrowLeft') goTo(current-1);
+});
+
+function toggleFS() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+  else document.exitFullscreen();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  INIT
+// ─────────────────────────────────────────────────────────────────────────────
+resize();
+updateUI(0);
+loop();
+</script>
+</body>
+</html>
